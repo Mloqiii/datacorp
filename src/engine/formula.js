@@ -44,7 +44,10 @@ export function parse(src) {
   const tree = expr(0); if (i < ts.length) throw err('#ERROR!'); return tree;
 }
 
-const num = v => { if (isErr(v)) throw v; if (v === null || v === '') return 0; if (typeof v === 'boolean') return +v; if (typeof v === 'number') return v; const n = Number(v); if (Number.isNaN(n)) throw err('#VALUE!'); return n; };
+const num = v => { if (isErr(v)) throw v; if (v === null || v === '') return 0; if (typeof v === 'boolean') return +v; if (typeof v === 'number') return v; const n = Number(v); if (Number.isNaN(n)) { const d = dateOf(v); if (d === null) throw err('#VALUE!'); return d; } return n; };
+// Dates become day numbers, counted as Excel does. Slashes are day/month/year, as in Malaysia
+const MONTH = 'janfebmaraprmayjunjulaugsepoctnovdec';
+function dateOf(v) { const s = String(v).trim(); let m, y, mo, d; if (m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s)) [, y, mo, d] = m; else if (m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(s)) [, d, mo, y] = m; else if (m = /^(\d{1,2})[ -]([a-z]{3})[a-z]*[ -](\d{4})$/i.exec(s)) { [, d, , y] = m; const i = MONTH.indexOf(m[2].toLowerCase()); if (i % 3) return null; mo = i / 3 + 1; } else return null; const t = new Date(Date.UTC(+y, mo - 1, +d)); return t.getUTCMonth() === mo - 1 && t.getUTCDate() === +d ? t / 864e5 + 25569 : null; }
 const text = v => { if (isErr(v)) throw v; return v === null ? '' : typeof v === 'boolean' ? (v ? 'TRUE' : 'FALSE') : String(v); };
 const truth = v => { if (isErr(v)) throw v; return typeof v === 'string' ? (/^true$/i.test(v) || (/^false$/i.test(v) ? false : num(v) !== 0)) : !!v; };
 function compare(a, b) { if (a === null) a = typeof b === 'string' ? '' : 0; if (b === null) b = typeof a === 'string' ? '' : 0; const rank = v => typeof v === 'number' ? 0 : typeof v === 'string' ? 1 : 2; if (rank(a) !== rank(b)) return rank(a) - rank(b); if (typeof a === 'string') { a = a.toLowerCase(); b = b.toLowerCase(); } return a < b ? -1 : a > b ? 1 : 0; }
@@ -82,6 +85,7 @@ export function evaluate(tree, sheet) {
     MATCH: a => { const w = run(a[0]), i = list(a[1]).findIndex(v => same(v, w)); if (i < 0) throw err('#N/A'); return i + 1; }, INDEX: a => { const v = list(a[0]), i = num(run(a[1])) - 1; if (!(i in v)) throw err('#REF!'); return v[i] ?? 0; },
     SUBTOTAL: a => { need(a, 2); const g = a[1]; if (g.t !== 'range') throw err('#VALUE!'); const v = []; for (let r = g.r1; r <= Math.min(g.r2, sheet.rows - 1); r++) if (!sheet.hidden?.has(r)) for (let c = g.c1; c <= g.c2; c++) { const x = sheet.value(c, r); if (isErr(x)) throw x; if (typeof x === 'number') v.push(x); } const f = num(run(a[0])) % 100; return f === 9 ? add(v) : f === 1 ? mean(v) : f === 2 ? v.length : f === 4 ? Math.max(...v) : f === 5 ? Math.min(...v) : err('#VALUE!'); },
   };
+  F.DATEVALUE = a => { need(a, 1); const v = run(a[0]); if (isErr(v)) throw v; const d = typeof v === 'string' ? dateOf(v) : null; if (d === null) throw err('#VALUE!'); return d; }; F.DAYS = a => { need(a, 2); return num(run(a[0])) - num(run(a[1])); }; F.VALUE = a => { need(a, 1); return num(run(a[0])); }; F.SUBSTITUTE = a => { need(a, 3); const o = text(run(a[1])); return o ? text(run(a[0])).split(o).join(text(run(a[2]))) : text(run(a[0])); };
   F.CONCATENATE = F.CONCAT; F.AVG = undefined;
   function run(n) {
     switch (n.t) {

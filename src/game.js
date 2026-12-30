@@ -1,9 +1,10 @@
 // The working day: who writes to you, what they need, how answers are checked and how work is judged.
 import { tables, workbooks } from './data.js';
-import { Sheet, fromRows } from './engine/sheet.js';
+import { Sheet, fromRows, parseKey } from './engine/sheet.js';
+import { DAYS, WEEK, cents, near, sum } from './week.js';
 
 export const PEOPLE = Object.fromEntries(tables.employees.map(e => [e.employee_name.split(' ')[0].toLowerCase(), { name: e.employee_name, job: e.job_title }]));
-const near = (a, b) => Math.abs(a - b) < 0.006, cents = n => Math.round(n * 100) / 100, sum = (a, f) => cents(a.reduce((s, x) => s + f(x), 0));
+export { DAYS };
 const rm = n => 'RM ' + n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const O = tables.orders, P = tables.products, sold = o => o.status !== 'Cancelled', state = Object.fromEntries(tables.customers.map(c => [c.customer_id, c.state]));
 const weekend = O.filter(o => o.order_date >= '2027-01-02'), december = O.filter(o => o.order_date < '2027-01-01');
@@ -79,26 +80,33 @@ export const TASKS = {
     sheet: { file: 'december_orders.xlsx', cells: Object.fromEntries(STATES.flatMap((s, i) => [[`H${i + 2}`, s], [`I${i + 2}`, `=SUMIFS(F$2:F$${last(december)},D$2:D$${last(december)},H${i + 2},E$2:E$${last(december)},"<>Cancelled")`], [`J${i + 2}`, `=COUNTIFS(D$2:D$${last(december)},H${i + 2},E$2:E$${last(december)},"<>Cancelled")`]])) },
     sql: "SELECT c.state,\n       SUM(o.total) AS sales,\n       COUNT(*) AS orders\nFROM orders o\nJOIN customers c ON c.customer_id = o.customer_id\nWHERE o.order_date BETWEEN '2026-12-01' AND '2026-12-31'\n  AND o.status <> 'Cancelled'\nGROUP BY c.state\nORDER BY sales DESC;",
   },
+  ...WEEK,
 };
 export const COST = { formula: 1, query: 3, hint: 5, sent: 75, wrong: 15 }; // after a good answer the clock moves on by the rest of that job
 export const time = m => `${(m / 60 | 0) % 12 || 12}:${String(m % 60).padStart(2, '0')} ${m < 720 ? 'AM' : 'PM'}`;
 
-const note = (id, from, subject, body, at) => ({ id, subject, unread: true, thread: [{ from, at, body }] });
-const taskMail = (id, at) => note(id, TASKS[id].from, TASKS[id].title, TASKS[id].body, at);
+const note = (s, id, from, subject, body) => ({ id, subject, unread: true, thread: [{ from, at: s.clock, day: s.day, body: body.map(p => p.replace('{name}', s.name)) }] });
 export function newDay(name) {
-  const s = { v: 1, name, clock: 540, xp: 0, mail: [], tasks: {}, books: {}, made: 0, query: '', practised: {}, proven: {}, finished: false };
-  s.mail.push(note('welcome', 'priya', 'Your first day', [`Welcome to DataCorp, ${name}. We sell things for the home online, and you are joining Operations as an intern.`, 'Hannah Lim is your manager. She and other teams will email you when they need something. Work out the answer in Spreadsheet or Database, then reply to the email. Nobody will tell you which one to use. That part is your job.', 'If you get stuck, Arif Rahman is a senior analyst and likes to help. Ask him from the Tasks app. The Handbook explains the tools.', 'The clock only moves when you do something, so take your time to think.'], 540));
-  start(s, 'weekend'); return s;
+  const s = { v: 1, name, day: 0, clock: 540, xp: 0, mail: [], tasks: {}, books: {}, made: 0, query: '', practised: {}, proven: {}, finished: false };
+  s.mail.push(note(s, 'welcome', 'priya', 'Your first day', ['Welcome to DataCorp, {name}. We sell things for the home online, and you are joining Operations as an intern.', 'Hannah Lim is your manager. She and other teams will email you when they need something. Work out the answer in Spreadsheet or Database, then reply to the email. Nobody will tell you which one to use. That part is your job.', 'If you get stuck, Arif Rahman is a senior analyst and likes to help. Ask him from the Tasks app. The Handbook explains the tools.', 'The clock only moves when you do something, so take your time to think.']));
+  DAYS[0].start.forEach(id => start(s, id)); return s;
 }
-function start(s, id) { const t = TASKS[id]; s.tasks[id] = { done: false, due: t.due ?? s.clock + t.wait, tries: 0, hints: 0 }; s.mail.unshift(taskMail(id, s.clock)); }
+// Saves from before the rest of the week existed have no day in them
+export const upgrade = s => { s.day ??= 0; return s; };
+export const today = s => Object.keys(s.tasks).filter(id => (TASKS[id].day ?? 0) === s.day);
+export const dayDone = s => { const d = DAYS[s.day], all = [...d.start, ...Object.values(d.after).flat()]; return all.every(id => s.tasks[id]?.done); };
+export function nextDay(s) {
+  if (!s.finished || s.day >= DAYS.length - 1) return false;
+  s.day++; s.clock = 540; s.finished = false; const d = DAYS[s.day]; d.start.forEach(id => start(s, id)); s.mail.unshift(note(s, ...d.hello)); return true;
+}
+function start(s, id) { const t = TASKS[id]; if (s.tasks[id]) return; s.tasks[id] = { done: false, due: t.due ?? s.clock + t.wait, tries: 0, hints: 0 }; s.mail.unshift(note(s, id, t.from, t.title, t.body)); }
 function next(s) {
-  const done = Object.values(s.tasks).filter(t => t.done).length;
-  if (done >= 1 && !s.tasks.stock) { start(s, 'stock'); start(s, 'stuck'); s.mail.unshift(note('returns', 'priya', 'Returns are now 30 days', ['From today, customers have 30 days to return something instead of 14. Customer Service has the full details.', 'There is nothing you need to do.'], s.clock)); }
-  if (done >= 2 && !s.tasks.states) start(s, 'states');
-  if (done === 4) s.mail.unshift(note('home', 'hannah', 'That is everything for today', ['You have finished everything I had for you. Open Tasks and choose "Finish the day" to see how it went.', 'You can still open the files and the database if you want to practise.'], s.clock));
+  const d = DAYS[s.day], done = today(s).filter(id => s.tasks[id].done).length;
+  for (const [n, ids] of Object.entries(d.after)) if (done >= n) { const fresh = ids.some(id => !s.tasks[id]); ids.forEach(id => start(s, id)); if (fresh && d.news?.[n]) s.mail.unshift(note(s, ...d.news[n])); }
+  if (dayDone(s)) s.mail.unshift(note(s, 'home' + (s.day || ''), 'hannah', s.day === 4 ? 'Let us talk about your week' : 'That is everything for today', [s.day === 4 ? 'The report is with the directors, and your first week is finished. Open Tasks and choose "Finish the week". I have some news for you.' : 'You have finished everything I had for you. Open Tasks and choose "Finish the day" to see how it went.', 'You can still open the files and the database if you want to practise.']));
 }
 
-const SKILLS = { sheet: [[/SUM$/, 'Adding up'], [/^(SUMIFS?|AVERAGEIFS?)$/, 'Totals with a condition'], [/^COUNT/, 'Counting rows'], [/^(IF|AND|OR|NOT|IFERROR)$/, 'Decisions with IF'], [/^(XLOOKUP|VLOOKUP|MATCH|INDEX)$/, 'Looking things up'], [/^(AVERAGE|MEDIAN|MIN|MAX)$/, 'Averages and extremes']], sql: [[/\bSELECT\b/i, 'Choosing columns (SELECT)'], [/\bWHERE\b/i, 'Keeping some rows (WHERE)'], [/\b(SUM|COUNT|AVG|MIN|MAX)\s*\(/i, 'Totals in SQL'], [/\bGROUP\s+BY\b/i, 'One row per group (GROUP BY)'], [/\bJOIN\b/i, 'Connecting tables (JOIN)'], [/\bORDER\s+BY\b/i, 'Sorting (ORDER BY)']] };
+const SKILLS = { sheet: [[/SUM$/, 'Adding up'], [/^(SUMIFS?|AVERAGEIFS?)$/, 'Totals with a condition'], [/^COUNT/, 'Counting rows'], [/^(IF|AND|OR|NOT|IFERROR)$/, 'Decisions with IF'], [/^(XLOOKUP|VLOOKUP|MATCH|INDEX)$/, 'Looking things up'], [/^(AVERAGE|MEDIAN|MIN|MAX)$/, 'Averages and extremes'], [/^(TRIM|LOWER|UPPER|PROPER|SUBSTITUTE)$/, 'Cleaning text'], [/^(DATEVALUE|DAYS)$/, 'Working with dates']], sql: [[/\bSELECT\b/i, 'Choosing columns (SELECT)'], [/\bWHERE\b/i, 'Keeping some rows (WHERE)'], [/\b(SUM|COUNT|AVG|MIN|MAX)\s*\(/i, 'Totals in SQL'], [/\bGROUP\s+BY\b/i, 'One row per group (GROUP BY)'], [/\bJOIN\b/i, 'Connecting tables (JOIN)'], [/\bORDER\s+BY\b/i, 'Sorting (ORDER BY)'], [/\bLEFT\s+JOIN\b/i, 'Finding what is missing (LEFT JOIN)'], [/\bHAVING\b/i, 'Keeping some groups (HAVING)'], [/\b(TRIM|LOWER|UPPER|REPLACE)\s*\(/i, 'Cleaning text in SQL']] };
 export const ALL_SKILLS = { Spreadsheet: SKILLS.sheet.map(x => x[1]), Database: SKILLS.sql.map(x => x[1]) };
 export const skillsIn = work => [...(work.sql ? SKILLS.sql.filter(([re]) => re.test(work.sql)).map(x => x[1]) : []), ...(work.kind === 'sql' ? [] : SKILLS.sheet.filter(([re]) => new Sheet(work.sheet).functions().some(f => re.test(f))).map(x => x[1]))];
 export const practise = (s, work) => skillsIn(work).forEach(k => { s.practised[k] = true; });
@@ -112,6 +120,14 @@ export function supports(work, want) {
   const sh = new Sheet(work.sheet), visible = sh.hidden.size && sh.rows - 1 - sh.hidden.size;
   return numbers.some(n => visible === n || Object.entries(sh.cells).some(([k, raw]) => { if (!work.sql && (typeof raw !== 'string' || raw[0] !== '=')) return false; const m = /^([A-Z]+)(\d+)$/.exec(k), v = sh.value([...m[1]].reduce((a, c) => a * 26 + c.charCodeAt() - 64, 0) - 1, m[2] - 1); return typeof v === 'number' && near(v, n); }));
 }
+// Can somebody else read it? Numbers need a name: AS in a query, a heading or a label beside the cell in a sheet
+export function tidy(work, want) {
+  if (!work) return false;
+  if (work.kind === 'sql') { const totals = work.sql.split(/\bFROM\b/i)[0].match(/\b(SUM|COUNT|AVG|MIN|MAX)\s*\(/gi)?.length ?? 0; return !totals || /\bAS\s+\w/i.test(work.sql.split(/\bFROM\b/i)[0]); }
+  const sh = new Sheet(work.sheet), label = v => typeof v === 'string' && v !== '', numbers = Object.values(want).filter(v => typeof v === 'number');
+  const answers = Object.entries(sh.cells).filter(([, raw]) => typeof raw === 'string' && raw[0] === '=').map(([k]) => parseKey(k)).filter(([c, r]) => { const v = sh.value(c, r); return typeof v === 'number' && numbers.some(n => near(v, n)); });
+  return answers.every(([c, r]) => (c && label(sh.value(c - 1, r))) || (r && (label(sh.value(c, r - 1)) || label(sh.value(c, 0)))));
+}
 export const readNumber = v => { const t = String(v).replace(/RM|,|\s/gi, ''); return t === '' || Number.isNaN(+t) ? null : +t; };
 
 export function askHint(s, id) { const t = s.tasks[id]; if (t.done || t.hints >= 3) return null; s.clock += COST.hint; return TASKS[id].hints[t.hints++]; }
@@ -119,28 +135,46 @@ export function askHint(s, id) { const t = s.tasks[id]; if (t.done || t.hints >=
 export function send(s, id, given, work) {
   const def = TASKS[id], t = s.tasks[id], mail = s.mail.find(m => m.id === id), answers = {};
   if (!t || t.done) return null;
-  for (const f of def.fields) { const v = f.type === 'number' ? readNumber(given[f.key] ?? '') : given[f.key]; if (v === null || v === undefined || v === '') return { missing: f.label }; answers[f.key] = v; }
+  for (const f of def.fields) { const v = f.type === 'number' ? readNumber(given[f.key] ?? '') : f.type === 'cell' ? String(given[f.key] ?? '').replace(/[\s$]/g, '').toUpperCase() : given[f.key]; if (v === null || v === undefined || v === '') return { missing: f.label }; answers[f.key] = v; }
   t.tries++;
   const shown = f => f.type === 'number' && /RM/.test(f.label) ? rm(answers[f.key]) : answers[f.key];
-  mail.thread.push({ from: 'you', at: s.clock, body: def.fields.map(f => `${f.label.replace(' (RM)', '')}: ${shown(f)}`), file: work?.name ?? null });
+  mail.thread.push({ from: 'you', at: s.clock, day: s.day, body: def.fields.map(f => `${f.label.replace(' (RM)', '')}: ${shown(f)}`), file: work?.name ?? null });
   const why = def.check(answers);
-  if (why) { s.clock += COST.wrong; mail.thread.push({ from: def.from, at: s.clock, body: [why] }); return { ok: false }; }
+  if (why) { s.clock += COST.wrong; mail.thread.push({ from: def.from, at: s.clock, day: s.day, body: [why] }); return { ok: false }; }
   t.done = true; t.at = s.clock; t.late = s.clock > t.due; s.clock += COST.sent; t.shown = supports(work, def.want);
   t.score = { accuracy: Math.max(60, 115 - 15 * t.tries), method: t.shown ? 100 : work ? 75 : 60, deadline: t.late ? 70 : 100, independence: 100 - 10 * t.hints };
-  const xp = Math.round(Object.values(t.score).reduce((a, b) => a + b, 0) / 4); s.xp += xp;
+  if (s.day) t.score.tidy = tidy(work, def.want) ? 100 : 75;
+  const xp = Math.round(Object.values(t.score).reduce((a, b) => a + b, 0) / Object.keys(t.score).length); s.xp += xp;
   if (t.shown) skillsIn(work).forEach(k => { s.practised[k] = s.proven[k] = true; });
   const body = [def.thanks];
   if (t.late) body.push('It came a little after I needed it. Next time, tell me early if you need more time.');
   if (!t.shown) body.push(work ? 'I could not see how you got the number from the file you attached. A formula or a query makes it easy to check.' : 'Please attach your working next time, so I can see how you got there.');
-  mail.thread.push({ from: def.from, at: t.at, body, better: work?.kind === 'sql' ? { tool: 'Spreadsheet', code: Object.entries(def.sheet.cells).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join('\n') } : { tool: 'Database', code: def.sql }, xp });
+  if (t.shown && t.score.tidy === 75) body.push(work.kind === 'sql' ? 'One small thing: give each total a name with AS, so I know what I am looking at.' : 'One small thing: write a label beside your answer, so I know what the number means.');
+  mail.thread.push({ from: def.from, at: t.at, day: s.day, body, better: work?.kind !== 'sql' && !def.sql ? null : work?.kind === 'sql' ? { tool: 'Spreadsheet', code: Object.entries(def.sheet.cells).slice(0, 3).map(([k, v]) => `${k}: ${v}`).join('\n') } : { tool: 'Database', code: def.sql }, xp });
   next(s); return { ok: true, xp };
 }
 
 const mean = a => Math.round(a.reduce((x, y) => x + y, 0) / a.length);
-export function review(s) {
-  const done = Object.values(s.tasks), score = k => mean(done.map(t => t.score[k])), parts = { Accuracy: score('accuracy'), Method: score('method'), Deadlines: score('deadline'), Independence: score('independence') };
+const ADVICE = { Accuracy: 'Before you send a number, ask yourself what it should not include. That one question catches most mistakes.', Method: 'Attach the sheet or query behind each answer, so others can check it and use it again.', Deadlines: 'Look at the deadlines before you choose what to do first. Urgent work goes ahead of earlier emails.', Independence: 'Asking Arif is fine, and you should. Next time, try one more idea yourself before you ask.', Tidiness: 'Give every total a name, with AS in a query or a label beside the cell. Somebody else will read your work one day.' };
+export function review(s, ids = today(s)) {
+  const done = ids.map(id => s.tasks[id]).filter(t => t.done), score = k => mean(done.map(t => t.score[k]).filter(v => v !== undefined)), parts = { Accuracy: score('accuracy'), Method: score('method'), Deadlines: score('deadline'), Independence: score('independence') };
+  if (done.some(t => t.score.tidy)) parts.Tidiness = score('tidy');
   const [weak, low] = Object.entries(parts).sort((a, b) => a[1] - b[1])[0];
-  const advice = { Accuracy: 'Before you send a number, ask yourself what it should not include. That one question catches most mistakes.', Method: 'Attach the sheet or query behind each answer, so others can check it and use it again.', Deadlines: 'Look at the deadlines before you choose what to do first. Urgent work goes ahead of earlier emails.', Independence: 'Asking Arif is fine, and you should. Tomorrow, try one more idea yourself before you ask.' };
-  return { parts, overall: mean(Object.values(parts)), advice: low === 100 ? 'There is nothing I would change. Tomorrow the data gets messier, so keep checking it the same way.' : advice[weak] };
+  return { parts, overall: mean(Object.values(parts)), advice: low === 100 ? 'There is nothing I would change. Keep checking your work the same way.' : ADVICE[weak] };
 }
+export const weekReview = s => { const r = review(s, Object.keys(s.tasks)); return { ...r, job: r.overall >= 80 }; };
+// Badges are worked out from the save, so they can never be lost or given twice
+const daysDone = s => DAYS.map((_, i) => Object.keys(s.tasks).filter(id => (TASKS[id].day ?? 0) === i).map(id => s.tasks[id])).filter((t, i) => i < s.day || i === s.day && dayDone(s));
+const has = (s, group) => ALL_SKILLS[group].some(k => s.proven[k]);
+export const BADGES = [
+  ['Careful', 'Every answer right first time, for a whole day', s => daysDone(s).some(d => d.every(t => t.tries === 1))],
+  ['On my own', 'A whole day without a hint', s => daysDone(s).some(d => d.every(t => !t.hints))],
+  ['On time', 'A whole day with nothing late', s => daysDone(s).some(d => d.every(t => !t.late))],
+  ['Two tools', 'Correct work in both Spreadsheet and Database', s => has(s, 'Spreadsheet') && has(s, 'Database')],
+  ['Data cleaner', 'Finished every messy list on Wednesday', s => ['signups', 'arrivals', 'complaints', 'paycheck'].every(id => s.tasks[id]?.done)],
+  ['Sharp eye', 'Found the mistake in the report on the first try', s => !!s.tasks.draft?.done && s.tasks.draft.tries === 1],
+  ['Many skills', 'Proved 12 different skills', s => Object.keys(s.proven).length >= 12],
+  ['First week', 'Finished all five days', s => s.day === 4 && dayDone(s)],
+];
+export const badges = s => BADGES.filter(b => b[2](s)).map(b => b[0]);
 export const openBook = (s, name) => new Sheet(s.books[name]?.sheet ?? { cells: fromRows(workbooks[name].rows) });

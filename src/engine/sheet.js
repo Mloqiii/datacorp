@@ -43,6 +43,16 @@ export class Sheet {
     const cells = { ...this.cells }, style = { ...this.style };
     order.forEach(([from], i) => { const to = table[i]; for (let c = 0; c < this.cols; c++) { const a = key(c, from), b = key(c, to); if (cells[a] === undefined) delete this.cells[b]; else this.cells[b] = typeof cells[a] === 'string' && cells[a][0] === '=' ? moveRow(cells[a], from, to) : cells[a]; if (style[a]) this.style[b] = style[a]; else delete this.style[b]; } });
   }
+  // Keeps the first of each value in a column, ignoring capital letters, and closes the gaps
+  dedupe(col) {
+    let end = 1; while (end < this.rows && this.raw(col, end) !== '') end++;
+    const seen = new Set(), keep = []; for (let r = 1; r < end; r++) { const v = this.show(col, r).toLowerCase(); if (!seen.has(v)) { seen.add(v); keep.push(r); } }
+    let width = col, first = col; while (width + 1 < this.cols && this.raw(width + 1, 0) !== '') width++; while (first > 0 && this.raw(first - 1, 0) !== '') first--;
+    const cells = { ...this.cells }, style = { ...this.style };
+    for (let i = 0; i < end - 1; i++) for (let c = first; c <= width; c++) { const to = key(c, i + 1), from = keep[i] === undefined ? null : key(c, keep[i]), v = from && cells[from]; if (v === null || v === undefined) delete this.cells[to]; else this.cells[to] = typeof v === 'string' && v[0] === '=' ? moveRow(v, keep[i], i + 1) : v; if (from && style[from]) this.style[to] = style[from]; else delete this.style[to]; }
+    return end - 1 - keep.length;
+  }
+  replace(col, find, to) { let n = 0; const re = RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); for (let r = 1; r < this.rows; r++) { const v = this.raw(col, r); if (this.hidden.has(r) || typeof v !== 'string' || v[0] === '=') continue; const x = v.replace(re, () => to); if (x !== v) { this.put(col, r, x); n++; } } return n; }
   save() { return { cells: this.cells, style: this.style, filters: this.filters }; }
   csv() { const q = v => /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v; return Array.from({ length: this.rows }, (_, r) => Array.from({ length: this.cols }, (_, c) => { const v = this.value(c, r); return q(v === null ? '' : v instanceof CellError ? v.code : String(v)); }).join(',')).join('\r\n'); }
   functions() { return [...new Set(Object.values(this.cells).filter(v => typeof v === 'string' && v[0] === '=').flatMap(v => [...v.toUpperCase().matchAll(/([A-Z]+)\(/g)].map(m => m[1])))]; }

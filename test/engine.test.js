@@ -18,3 +18,9 @@ test('fill, sort, filter and undo', () => {
   s.undo(); assert.equal(s.hidden.size, 0); s.undo(); s.undo(); assert.equal(s.value(3, 1), null); assert.equal(s.undo(), false); s.redo(); assert.equal(s.value(3, 4), 8);
 });
 test('typed numbers become numbers, and CSV is quoted', () => { const s = new Sheet(); s.put(0, 0, '1,200.50'); s.put(1, 0, 'a,"b"'); s.put(2, 0, '2027-01-02'); s.fresh(); assert.equal(s.value(0, 0), 1200.5); assert.equal(s.csv(), '1200.5,"a,""b""",2027-01-02'); });
+test('dates in three forms, and cleaning tools', () => {
+  for (const [f, want] of [['=DATEVALUE("2027-01-05")', '46392'], ['=DATEVALUE("05/01/2027")=DATEVALUE("5 Jan 2027")', 'TRUE'], ['="2026-12-06"-"2026-12-03"', '3'], ['=DAYS("2027-01-01","2026-12-31")', '1'], ['=DATEVALUE("31/02/2027")', '#VALUE!'], ['=SUBSTITUTE("K.L.",".","")', 'KL']]) assert.equal(calc(f), want, f);
+  const s = new Sheet({ cells: fromRows([['No', 'Email', 'Same'], [1, 'a@x', '=B2'], [2, 'A@x', '=B3'], [3, 'b@x', '=B4'], [4, 'a@x', '=B5']]) }); s.put(5, 4, 'note'); let n; s.change(() => { n = s.dedupe(1); });
+  assert.equal(n, 2); assert.deepEqual([1, 2, 3].map(r => s.value(0, r)), [1, 3, null]); assert.equal(s.value(2, 2), 'b@x'); assert.equal(s.value(5, 4), 'note'); s.undo(); assert.equal(s.value(0, 4), 4);
+  s.change(() => { n = s.replace(1, 'A@', 'z.'); }); assert.equal(n, 3); assert.equal(s.value(1, 1), 'z.x');
+});
