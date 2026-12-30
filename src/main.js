@@ -23,10 +23,9 @@ const spend = m => { s.clock += m; update(); };
 // Mail
 let current = null; const drafts = {};
 function openMail(id) { if (id) current = id; show.mail(); const m = s.mail.find(x => x.id === current); if (m?.unread) { m.unread = false; update(); } else win.refresh('mail'); }
-let lastWork = null;
 function works() { const list = Object.keys(s.books).map(name => ({ name, kind: 'sheet', sql: s.books[name].sql, get sheet() { return s.books[name].sheet; } })); if (s.lastQuery) list.push({ name: 'Database query', kind: 'sql', ...s.lastQuery }); return list; }
 function replyForm(id) {
-  const def = TASKS[id], d = drafts[id] ??= {}, list = works(); if (!d.picked || !list.some(w => w.name === d.work)) d.work = list.some(w => w.name === lastWork) ? lastWork : '';
+  const def = TASKS[id], d = drafts[id] ??= {}, list = works(); if (!d.picked || !list.some(w => w.name === d.work)) d.work = list.some(w => w.name === s.lastWork) ? s.lastWork : '';
   const opts = (v, items) => items.map(([val, label]) => h('option', { value: val, selected: v === val }, label));
   return h('form', { cls: 'reply', onsubmit: e => { e.preventDefault(); win.refresh('sheet'); const r = send(s, id, d, works().find(w => w.name === d.work)); if (!r) return; if (r.missing) return toast(`Please fill in "${r.missing}" with a ${/State/.test(r.missing) ? 'state' : 'number'}.`); if (r.ok) delete drafts[id]; const m = s.mail.find(x => x.id === id); m.unread = false; update(); requestAnimationFrame(() => { const x = document.querySelector('.thread'); if (x) { x.scrollTop = x.scrollHeight; } }); } },
     h('h4', {}, 'Your reply'), h('div', { cls: 'fields' }, def.fields.map(f => h('label', {}, f.label, f.type === 'state' ? h('select', { onchange: e => { d[f.key] = e.target.value; } }, opts(d[f.key] ?? '', [['', 'Choose a state'], ...STATES.map(x => [x, x])])) : h('input', { value: d[f.key] ?? '', inputmode: 'decimal', autocomplete: 'off', name: f.key, oninput: e => { d[f.key] = e.target.value; } })))),
@@ -38,7 +37,7 @@ function mailApp() {
     if (!s.mail.some(m => m.id === current)) current = null;
     swap(list, ...s.mail.map(m => { const lastMsg = m.thread.at(-1), t = TASKS[m.id] && s.tasks[m.id]; return h('button', { type: 'button', cls: m.unread ? 'new' : '', 'aria-current': m.id === current || undefined, onclick: () => openMail(m.id) }, face(m.thread[0].from), h('span', {}, h('b', {}, who(m.thread[0].from).name), h('time', {}, time(lastMsg.at)), h('span', {}, m.subject), t && h('small', { cls: t.done ? 'done' : '' }, t.done ? 'Done' : `Due ${time(t.due)}`))); }));
     const m = s.mail.find(x => x.id === current); if (!m) { swap(read, h('p', { cls: 'empty' }, 'Choose an email to read.')); shown = ''; return; }
-    const sig = `${m.id}:${m.thread.length}:${works().map(w => w.name)}:${drafts[m.id]?.picked ? '' : lastWork}`; if (sig === shown) return; const keep = shown.startsWith(`${m.id}:${m.thread.length}:`) && read.scrollTop; shown = sig; const t = s.tasks[m.id], def = TASKS[m.id];
+    const sig = `${m.id}:${m.thread.length}:${works().map(w => w.name)}:${drafts[m.id]?.picked ? '' : s.lastWork}`; if (sig === shown) return; const keep = shown.startsWith(`${m.id}:${m.thread.length}:`) && read.scrollTop; shown = sig; const t = s.tasks[m.id], def = TASKS[m.id];
     swap(read, h('h3', {}, m.subject), def && h('p', { cls: 'meta' }, h('span', { cls: 'pri ' + def.priority.toLowerCase() }, def.priority), t.done ? 'Finished' : `Needed by ${time(t.due)}`), ...m.thread.map((x, i) => h('section', { cls: 'msg' + (x.from === 'you' ? ' mine' : '') }, h('header', {}, face(x.from), h('span', {}, h('b', {}, who(x.from).name), h('small', {}, who(x.from).job)), h('time', {}, time(x.at))), x.body.map(p => h('p', {}, p)), x.file && h('p', { cls: 'chip' }, icon('clip'), x.file), !i && def?.files.map(f => button(f, () => openFile(f), { ic: 'sheet', cls: 'file' })), x.better && h('aside', { cls: 'better' }, h('h4', {}, `Another good way, in ${x.better.tool}`), h('pre', {}, x.better.code)), x.xp && h('p', { cls: 'xp' }, `+${x.xp} XP`))), t && !t.done ? replyForm(m.id) : ''); if (keep !== false) read.scrollTop = keep || 0;
   };
   draw(); return { el: h('div', { cls: 'split mail' }, list, read), draw };
@@ -54,7 +53,7 @@ function tasksApp() {
 const FOLDERS = { Sales: 'Sales', Warehouse: 'Warehouse', 'My files': null };
 const exists = f => workbooks[f] || s.books[f];
 function openFile(name) {
-  if (!exists(name)) return; const id = 'sheet:' + name, make = () => { const book = openBook(s, name); return sheetApp({ book, name, toast, onChange: () => { const fresh = !s.books[name]; s.books[name] = { ...s.books[name], sheet: book.save() }; lastWork = name; save(); if (fresh) win.refresh('mail', 'files'); }, onFormula: () => { practise(s, { kind: 'sheet', sheet: book.save() }); lastWork = name; spend(COST.formula); }, restore: workbooks[name] && (() => { if (!confirm(`Go back to the original ${name}? Your changes in this file will be lost.`)) return; delete s.books[name]; win.close(id); update(); openFile(name); }) }); };
+  if (!exists(name)) return; const id = 'sheet:' + name, make = () => { const book = openBook(s, name); return sheetApp({ book, name, toast, onChange: () => { const fresh = !s.books[name]; s.books[name] = { ...s.books[name], sheet: book.save() }; s.lastWork = name; save(); if (fresh) win.refresh('mail', 'files'); }, onFormula: () => { practise(s, { kind: 'sheet', sheet: book.save() }); s.lastWork = name; spend(COST.formula); }, restore: workbooks[name] && (() => { if (!confirm(`Go back to the original ${name}? Your changes in this file will be lost.`)) return; delete s.books[name]; win.close(id); update(); openFile(name); }) }); };
   win.show(id, { title: name, ic: 'sheet', x: 150, y: 18, w: 980, ht: 600 }, make);
 }
 function filesApp() {
@@ -66,12 +65,12 @@ function filesApp() {
 function recordApp() {
   const el = h('div', { cls: 'record', tabindex: '0' }); const draw = () => { const t = Object.values(s.tasks), done = t.filter(x => x.done); swap(el, h('header', {}, face('you'), h('div', {}, h('h3', {}, s.name), h('p', {}, 'Intern, Operations. Employee 0007.'))), h('dl', {}, [['Tasks finished', done.length], ['Right first time', done.filter(x => x.tries === 1).length], ['XP', s.xp]].map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, String(v))))), h('p', {}, 'A skill is practised when you use it, and proven when it is part of correct work that you attached.'), ...Object.entries(ALL_SKILLS).map(([g, list]) => h('section', {}, h('h4', {}, g), h('ul', {}, list.map(k => h('li', { cls: s.proven[k] ? 'proven' : s.practised[k] ? 'tried' : '' }, k, h('small', {}, s.proven[k] ? 'Proven' : s.practised[k] ? 'Practised' : 'Not yet'))))))); }; draw(); return { el, draw };
 }
-const newBook = result => { const name = `query_${++s.made}.xlsx`; s.books[name] = { sheet: { cells: fromRows([result.cols, ...result.rows]), style: {}, filters: {} }, sql: result.sql }; lastWork = name; update(); openFile(name); };
+const newBook = result => { const name = `query_${++s.made}.xlsx`; s.books[name] = { sheet: { cells: fromRows([result.cols, ...result.rows]), style: {}, filters: {} }, sql: result.sql }; s.lastWork = name; update(); openFile(name); };
 const show = {
   mail: () => win.show('mail', { title: 'Mail', ic: 'mail', x: 120, y: 26, w: 860, ht: 590 }, mailApp),
   tasks: () => win.show('tasks', { title: 'Tasks', ic: 'tasks', x: 700, y: 40, w: 440, ht: 560 }, tasksApp),
   files: () => win.show('files', { title: 'Files', ic: 'files', w: 600, ht: 380 }, filesApp),
-  db: () => win.show('db', { title: 'Database', ic: 'db', x: 170, y: 34, w: 940, ht: 590 }, () => dbApp({ text: s.query, toast, onText: t => { s.query = t; save(); }, onRun: r => { const first = !s.lastQuery; s.lastQuery = { sql: r.sql, rows: r.rows.slice(0, 500) }; lastWork = 'Database query'; practise(s, { kind: 'sql', sql: r.sql }); spend(COST.query); if (first) win.refresh('mail'); }, onExport: newBook })),
+  db: () => win.show('db', { title: 'Database', ic: 'db', x: 170, y: 34, w: 940, ht: 590 }, () => dbApp({ text: s.query, toast, onText: t => { s.query = t; save(); }, onRun: r => { const first = !s.lastQuery; s.lastQuery = { sql: r.sql, rows: r.rows.slice(0, 500) }; s.lastWork = 'Database query'; practise(s, { kind: 'sql', sql: r.sql }); spend(COST.query); if (first) win.refresh('mail'); }, onExport: newBook })),
   book: () => win.show('book', { title: 'Handbook', ic: 'book', w: 760, ht: 540 }, handbook),
   record: () => win.show('record', { title: 'My record', ic: 'person', w: 560, ht: 580 }, recordApp),
 };

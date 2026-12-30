@@ -18,8 +18,10 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast }) {
   const table = h('table', { cls: 'grid', role: 'grid', style: `width:${46 + [...cols.children].slice(1).reduce((n, x) => n + parseFloat(x.style.width), 0)}px` }, cols, h('thead', {}, headRow), tbody);
   const pane = h('div', { cls: 'pane', tabindex: '0', 'aria-label': `${name}, spreadsheet` }, table);
 
+  // A number that does not fit makes its column wider, so it is never cut off
+  function widen(c, t) { const col = cols.children[c + 1], w = t.length * 8 + 22; if (w > parseFloat(col.style.width)) { table.style.width = parseFloat(table.style.width) + w - parseFloat(col.style.width) + 'px'; col.style.width = w + 'px'; } }
   function draw() {
-    for (let r = 0; r < ROWS; r++) { tbody.rows[r].hidden = book.hidden.has(r); for (let c = 0; c < COLS; c++) { const td = tds[r][c], t = book.show(c, r), v = book.value(c, r), st = book.style[key(c, r)]; if (td._t !== t) { td._t = t; [...td.childNodes].forEach(n => n.nodeType === 3 && n.remove()); td.prepend(t); } const cls = (typeof v === 'number' ? 'n' : v?.code ? 'e' : '') + (st?.b ? ' b' : '') + (r === 0 && t ? ' h' : ''); if (td._c !== cls) { td.classList.remove('n', 'e', 'b', 'h'); cls.split(' ').filter(Boolean).forEach(x => td.classList.add(x)); td._c = cls; } } }
+    for (let r = 0; r < ROWS; r++) { tbody.rows[r].hidden = book.hidden.has(r); for (let c = 0; c < COLS; c++) { const td = tds[r][c], t = book.show(c, r), v = book.value(c, r), st = book.style[key(c, r)]; if (td._t !== t) { td._t = t; if (typeof v === 'number') widen(c, t); [...td.childNodes].forEach(n => n.nodeType === 3 && n.remove()); td.prepend(t); } const cls = (typeof v === 'number' ? 'n' : v?.code ? 'e' : '') + (st?.b ? ' b' : '') + (r === 0 && t ? ' h' : ''); if (td._c !== cls) { td.classList.remove('n', 'e', 'b', 'h'); cls.split(' ').filter(Boolean).forEach(x => td.classList.add(x)); td._c = cls; } } }
     tbody.querySelectorAll('.fbtn').forEach(x => x.remove());
     if (filterOn) for (let c = 0; c < book.cols; c++) if (book.raw(c, 0) !== '') tds[0][c].append(button('▾', e => { e.stopPropagation(); menu(c); }, { cls: 'fbtn' + (book.filters[c]?.length ? ' on' : ''), title: `Filter ${book.show(c, 0)}`, 'aria-label': `Filter ${book.show(c, 0)}`, tabindex: '-1' }));
     paint();
@@ -53,7 +55,9 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast }) {
   const canPoint = () => { if (!editing || cell.value[0] !== '=') return false; const i = field().selectionStart; return !!editing.pt && editing.pt.end === i || /[=(,+\-*/^&<>:]\s*$/.test(cell.value.slice(0, i)); };
   function point(p, q, whole) { const el = field(), old = editing.pt, at = old && old.end === el.selectionStart ? old.at : el.selectionStart, end = old && old.end === el.selectionStart ? old.end : at; const one = p.c === q.c && p.r === q.r, [c1, c2, r1, r2] = [Math.min(p.c, q.c), Math.max(p.c, q.c), Math.min(p.r, q.r), Math.max(p.r, q.r)], t = whole ? `${colName(c1)}:${colName(c2)}` : one ? key(p.c, p.r) : `${key(c1, r1)}:${key(c2, r2)}`; const v = cell.value.slice(0, at) + t + cell.value.slice(end); cell.value = bar.value = v; cell.style.minWidth = Math.min(420, v.length * 8 + 30) + 'px'; editing.pt = { a: p, b: q, at, end: at + t.length }; el.focus({ preventScroll: true }); el.setSelectionRange(at + t.length, at + t.length); paint(); }
   function help() {
-    tip.replaceChildren(); tip.hidden = true; if (!editing || cell.value[0] !== '=') return; const el = field(), left = cell.value.slice(0, el.selectionStart).replace(/"[^"]*"/g, m => ' '.repeat(m.length)), word = /([A-Za-z]+)$/.exec(left)?.[1]?.toUpperCase();
+    tip.replaceChildren(); tip.hidden = true; if (!editing || cell.value[0] !== '=') return;
+    const td = tds[editing.r][editing.c]; pane.append(tip); tip.style.left = Math.max(pane.scrollLeft + 50, Math.min(td.offsetLeft, pane.scrollLeft + pane.clientWidth - 380)) + 'px'; tip.style.top = td.offsetTop + 32 + 'px'; // under the cell, so the column letters stay free to click
+    const el = field(), left = cell.value.slice(0, el.selectionStart).replace(/"[^"]*"/g, m => ' '.repeat(m.length)), word = /([A-Za-z]+)$/.exec(left)?.[1]?.toUpperCase();
     const list = word && !/"/.test(left) ? Object.keys(FUNCTIONS).filter(k => k.startsWith(word)).slice(0, 6) : [];
     if (list.length) { tip.hidden = false; list.forEach((k, i) => tip.append(h('button', { type: 'button', tabindex: '-1', cls: i ? '' : 'first', onpointerdown: e => { e.preventDefault(); accept(k); } }, h('b', {}, k), ' ', FUNCTIONS[k][1]))); tip.dataset.first = list[0]; return; }
     delete tip.dataset.first; const stack = []; for (const m of left.matchAll(/([A-Za-z]*)\(|\)|,/g)) if (m[0] === ')') stack.pop(); else if (m[0] === ',') { if (stack.length) stack.at(-1)[1]++; } else stack.push([m[1].toUpperCase(), 0]); const now = stack.filter(x => FUNCTIONS[x[0]]).at(-1);
@@ -115,7 +119,7 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast }) {
     t('B', () => { stop(true); style({ b: true }); }, null, 'Bold (Ctrl+B)', 'bold'), t('RM', () => { stop(true); style({ f: 'rm' }); }, null, 'Show as money'), t('%', () => { stop(true); style({ f: 'pct' }); }, null, 'Show as a percentage'), h('span', { cls: 'sep' }),
     t('Σ Sum', autosum, null, 'Add up the numbers above (Alt+=)'), t('A to Z', () => sort(true), 'up', 'Sort this column, smallest first'), t('Z to A', () => sort(false), 'down', 'Sort this column, largest first'), t('Filter', toggleFilter, 'filter', 'Show only some rows (Ctrl+Shift+L)'), h('span', { cls: 'sep' }),
     restore && t('Restore', restore, 'reset', 'Go back to the original file'), t('Download', csv, 'out', 'Save as a CSV file that opens in Excel')),
-    h('div', { cls: 'fbar' }, nameBox, h('i', {}, 'fx'), bar, tip), pane, stat);
+    h('div', { cls: 'fbar' }, nameBox, h('i', {}, 'fx'), bar), pane, stat);
   draw();
   return { el, focus: () => { if (matchMedia('(pointer: fine)').matches) pane.focus({ preventScroll: true }); }, stop: () => stop(true), commit: () => stop(true), book };
 }
