@@ -4,6 +4,8 @@ An office game that teaches Excel and SQL. You are a new intern. Your manager em
 
 **[Play it in your browser](https://mloqiii.github.io/datacorp/)**. It works best on a computer with a keyboard.
 
+[![Watch the 62 second trailer](public/trailer.jpg)](https://mloqiii.github.io/datacorp/trailer.mp4)
+
 You start on Monday, 4 January 2027 and work until April:
 
 - 83 tasks for sales, stock, customers, deliveries, payroll, budgets, adverts and invoices
