@@ -86,7 +86,7 @@ function finish() {
   const d = h('dialog', { cls: 'review', 'aria-label': last ? 'Your first week' : `${day} review` }, h('header', {}, mark(), h('div', {}, h('h2', {}, last ? 'Your first week' : `${day} review`), h('p', {}, last && r.job ? `${s.name}, Junior Analyst` : `${s.name}, Intern, Operations`))), h('dl', {}, Object.entries(r.parts).map(([k, v]) => h('div', {}, h('dt', {}, k), h('dd', {}, words(v)), h('i', { style: `--v:${v}%` })))), h('blockquote', {}, said.map(x => h('p', {}, x)), h('p', {}, r.advice), h('footer', {}, 'Hannah Lim, Operations Manager')),
     h('p', { cls: 'xp' }, `${s.xp} XP, ${Object.keys(s.proven).length} skills proven, ${got.length} badge${got.length === 1 ? '' : 's'}`), last && h('p', {}, 'That is the end of the first week. Your desk stays open, so you can keep practising with every file and table.'),
     h('footer', { cls: 'row' }, !last && button(`Start ${tomorrow}`, () => { d.close(); win.closeAll(); nextDay(s); save(); desktop(); sound('day'); openMail(s.mail[0].id); }, { cls: 'main' }), button('Back to my desk', () => d.close(), { cls: last ? 'main' : '' })));
-  d.addEventListener('close', () => d.remove()); app.append(d); d.showModal();
+  d.addEventListener('close', () => d.remove()); app.append(d); d.showModal(); d.scrollTop = 0;
 }
 const soundButton = (k, name, ic) => { const text = () => `${name}: ${isOn(k) ? 'on' : 'off'}`, b = button(h('span', {}, text()), () => { toggle(k); b.querySelector('span').textContent = text(); }, { ic }); return b; };
 function desktop() {
