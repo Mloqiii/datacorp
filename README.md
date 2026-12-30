@@ -1,6 +1,8 @@
-# DataCorp
+<p align="center"><img src="public/logo-dark.png" alt="DataCorp" width="520"></p>
 
 An office game that teaches Excel and SQL. You are a new intern. Your manager emails you a real business problem, and you decide whether to solve it in the spreadsheet or the database. Nobody tells you which one to use.
+
+**[Play it in your browser](https://mloqiii.github.io/datacorp/)**. It works best on a computer with a keyboard.
 
 You start on Monday, 4 January 2027 and work until April:
 
