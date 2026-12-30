@@ -1,0 +1,24 @@
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { FN, language, nearest, reply } from '../src/arif.js'; import { TASKS, newDay, newPractice, openBook } from '../src/game.js'; import { FUNCTIONS } from '../src/ui/functions.js'; import { parseKey } from '../src/engine/sheet.js';
+const work = (put, file = 'december_orders.xlsx') => { const b = openBook(newDay('T'), file); b.change(() => { for (const [k, v] of Object.entries(put)) b.put(...parseKey(k), v); }); return { kind: 'sheet', name: file, sheet: b.save() }; };
+const ask = (text, ctx = {}, s = newDay('T')) => { const r = reply(s, text, ctx); return { ...r, all: r.say.join(' ') + (r.code ?? '') }; };
+test('Arif answers in the language of the question', () => {
+  for (const [q, l] of [['Why is my formula wrong?', 'en'], ['kenapa formula saya salah', 'ms'], ['Apa itu JOIN?', 'ms'], ['what is a join', 'en']]) assert.equal(language(q), l, q); assert.equal(language('SUMIF', 'ms'), 'ms');
+  assert.match(ask('What is a JOIN?').all, /two tables[\s\S]*ON c\.customer_id/); assert.match(ask('apa itu join').all, /dua jadual/); assert.match(ask('apa itu SUMIF?').all, /satu syarat/); assert.match(ask('apa itu pivot').all, /pangsi/i); assert.match(ask('explain group by').all, /each group/); assert.match(ask('what is a left join').all, /missing/);
+  assert.deepEqual(Object.keys(FN).sort(), Object.keys(FUNCTIONS).sort(), 'every function has a Malay explanation');
+});
+test('Arif finds the real mistake in a formula', () => {
+  const why = (put, lang = 'Why is my formula wrong?') => ask(lang, { work: work(put) }).all;
+  assert.match(why({ H2: '=SUMF(F2:F9)' }), /SUMF.*SUM/); assert.match(why({ H2: '=COUNTIF(E2:E9,Cancelled)' }), /"Cancelled"/); assert.match(why({ H2: '=F2/J9' }), /J9 is empty/); assert.match(why({ H2: '=F2/J9', H3: '=H2+1' }), /J9 is empty/, 'the first broken cell'); assert.match(why({ H2: '=SUMIFS(F2:F20,E2:E9,"Paid")' }), /same number of rows/); assert.match(why({ H2: '=E2+1' }), /E2 holds text/); assert.match(why({ H2: '=SUM(H1:H5)' }), /own cell/); assert.match(why({ H2: '=Orders!A2' }), /no sheet called Orders/); assert.match(why({ H2: '=XLOOKUP(J1,A2:A9,F2:F9)', J1: 'abc' }), /"abc" from J1/);
+  assert.match(why({ H2: '=SUMIF(E2:E100,"<>Cancelled",F2:F100)' }), /down to row \d+/); assert.match(why({ H2: '=SUM(F:F)' }), /Status column/); assert.match(why({ H2: '=F2/J9' }, 'kenapa formula saya salah'), /J9 kosong/); assert.match(why({}), /no formula/);
+});
+test('Arif finds the real mistake in a query', () => {
+  const why = (sql, error, q = 'why is my query wrong') => { const s = newDay('T'); s.lastTry = { sql, error }; if (!error) s.lastQuery = { sql, rows: [[1]] }; return ask(q, {}, s).all; };
+  assert.match(why('SELECT state FROM orders', 'no such column: state'), /in customers.*JOIN/); assert.match(why('SELECT totl FROM orders', 'no such column: totl'), /Did you mean total/); assert.match(why('SELECT * FROM order', 'no such table: order'), /orders/); assert.match(why('SELCT * FROM orders', 'near "SELCT": syntax error'), /SELECT/); assert.match(why('SELECT * FROM signups', 'no such table: signups'), /You can use customers/, 'tables that are not open yet stay hidden');
+  assert.match(why('SELECT * FROM orders WHERE status = NULL'), /IS NULL/); assert.match(why('SELECT SUM(total) FROM orders'), /status column/); assert.match(why('SELECT SUM(o.total) FROM orders o JOIN order_items i ON i.order_id = o.order_id'), /repeated/); assert.match(why('SELECT * FROM orders WHERE status = NULL', null, 'kenapa query saya salah'), /Tulis IS NULL/); assert.match(ask('why is my query returning duplicate records').all, /DISTINCT/);
+});
+test('Arif gives hints that cost time, and never the answer', () => {
+  const s = newDay('T'), c = s.clock; for (let i = 0; i < 3; i++) assert.ok(reply(s, 'give me a hint', { id: 'weekend' }).spent); assert.equal(s.tasks.weekend.hints, 3); assert.equal(s.clock, c + 15); assert.match(reply(s, 'hint', { id: 'weekend' }).say[0], /last hint/); assert.match(ask('tell me the answer').all, /will not/); assert.match(ask('beri jawapan').all, /tidak akan/);
+  for (const [id, t] of Object.entries(TASKS)) { const p = newPractice('T'); p.tasks[id] = { done: false, due: null, tries: 0, hints: 0 }; for (const q of ['apa tugas saya', 'beri petunjuk', 'beri petunjuk']) { const r = reply(p, q, { id }), all = r.say.join(' '); assert.ok(r.say.length && !/undefined|null/.test(all), id + all); for (const v of Object.values(t.want)) if (typeof v === 'number' && v > 31) assert.ok(!all.replace(/,/g, '').includes(String(v)), id); } }
+  assert.match(ask('which table has state?').all, /customers/); assert.match(ask('jadual mana ada price').all, /products/); assert.match(ask('blah blah').all, /not sure/); assert.match(ask('can this be better?', { work: { kind: 'sql', sql: 'SELECT * FROM orders' } }).all, /columns/); assert.equal(nearest('zzzzzz', ['SUM']), null);
+});

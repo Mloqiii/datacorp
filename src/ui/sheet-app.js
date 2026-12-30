@@ -1,11 +1,20 @@
 // The spreadsheet window: selecting, typing, pointing at cells inside a formula, filling, sorting and filtering.
 import { colName, key, parseKey, shift } from '../engine/sheet.js';
-import { button, h } from './dom.js';
-export const FUNCTIONS = { SUM: ['numbers', 'Adds numbers up'], SUMIF: ['where to look, condition, what to add', 'Adds only the rows that match'], SUMIFS: ['what to add, where to look, condition, ...', 'Adds rows that match every condition'], COUNT: ['cells', 'Counts the numbers'], COUNTA: ['cells', 'Counts cells that are not empty'], COUNTIF: ['where to look, condition', 'Counts only the rows that match'], COUNTIFS: ['where to look, condition, ...', 'Counts rows that match every condition'], AVERAGE: ['numbers', 'The average'], AVERAGEIF: ['where to look, condition, what to average', 'Averages only the rows that match'], MIN: ['numbers', 'The smallest'], MAX: ['numbers', 'The largest'], MEDIAN: ['numbers', 'The middle value'], IF: ['test, answer if true, answer if not', 'Chooses between two answers'], AND: ['test, test, ...', 'True when every test is true'], OR: ['test, test, ...', 'True when any test is true'], NOT: ['test', 'Turns true into false'], IFERROR: ['formula, answer if it fails', 'Replaces an error'], XLOOKUP: ['what to find, where to look, what to return', 'Finds a value in another column'], VLOOKUP: ['what to find, table, column number, FALSE', 'Finds a value in the first column of a table'], INDEX: ['cells, position', 'The value at a position'], MATCH: ['what to find, where to look, 0', 'The position of a value'], SUBTOTAL: ['9, cells', 'Adds only the rows you can see'], ROUND: ['number, decimals', 'Rounds a number'], ABS: ['number', 'Removes the minus sign'], INT: ['number', 'Rounds down'], MOD: ['number, divide by', 'What is left after dividing'], LEN: ['text', 'Counts letters'], TRIM: ['text', 'Removes extra spaces'], UPPER: ['text', 'CAPITAL LETTERS'], LOWER: ['text', 'small letters'], PROPER: ['text', 'Capital First Letters'], LEFT: ['text, how many', 'Letters from the start'], RIGHT: ['text, how many', 'Letters from the end'], MID: ['text, start, how many', 'Letters from the middle'], CONCAT: ['text, text, ...', 'Joins text together'], SUBSTITUTE: ['text, what to find, what to write', 'Replaces letters in text'], DATEVALUE: ['date written as text', 'Reads a date, as a number you can compare'], DAYS: ['end date, start date', 'Days between two dates'], VALUE: ['text', 'Turns text into a number'] };
+import { button, h, swap } from './dom.js'; import { chart, read } from './chart.js';
+import { FUNCTIONS } from './functions.js';
 let clip = null;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-export function sheetApp({ book, name, onChange, onFormula, restore, toast, clean }) {
+// A file can have several sheets. Each one gets its own page, with tabs underneath
+export function sheetApp({ book: main, onChange, tools, ...rest }) {
+  const pages = new Map(), body = h('div', { cls: 'pages' }), strip = h('div', { cls: 'sheettabs', role: 'tablist', 'aria-label': 'Sheets' }); let now = main;
+  const changed = () => { onChange(); }, page = s => { if (!pages.has(s)) pages.set(s, sheetPage({ ...rest, tools, book: s, onChange: changed, addSheet: t => { changed(); go(t); } })); return pages.get(s); };
+  const go = s => { if (page(now).pointTo(s.name)) return; page(now).stop(); now = s; const p = page(s); p.draw(); swap(body, p.el); tabs(); p.focus(); };
+  function tabs() { const all = main.group(); strip.hidden = all.length < 2; swap(strip, ...all.map(s => h('span', { cls: s === now ? 'on' : '' }, h('button', { type: 'button', role: 'tab', 'aria-selected': String(s === now), onpointerdown: e => e.preventDefault(), onclick: () => s === now || go(s) }, s.name), s.name.startsWith('Pivot') && s !== main && button('', () => { main.tabs.splice(main.tabs.indexOf(s), 1); pages.delete(s); main.fresh(); if (now === s) { now = main; page(main).draw(); swap(body, page(main).el); } changed(); tabs(); }, { ic: 'close', title: `Remove ${s.name}` })))); }
+  swap(body, page(main).el); tabs();
+  return { el: h('div', { cls: 'book' }, body, strip), focus: () => page(now).focus(), stop: () => page(now).stop(), draw: () => { page(now).stop(); }, book: main, get now() { return now; } };
+}
+function sheetPage({ book, name, onChange, onFormula, restore, toast, clean, tools, addSheet }) {
   const COLS = Math.max(14, book.cols + 5), ROWS = Math.max(60, book.rows + 25);
   let a = { c: 0, r: 0 }, f = { c: 0, r: 0 }, editing = null, filterOn = Object.values(book.filters).some(x => x.length), painted = [], drag = null, tds = [];
   const area = () => ({ c1: Math.min(a.c, f.c), c2: Math.max(a.c, f.c), r1: Math.min(a.r, f.r), r2: Math.max(a.r, f.r) });
@@ -18,12 +27,14 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast, clea
   const table = h('table', { cls: 'grid', role: 'grid', style: `width:${46 + [...cols.children].slice(1).reduce((n, x) => n + parseFloat(x.style.width), 0)}px` }, cols, h('thead', {}, headRow), tbody);
   const pane = h('div', { cls: 'pane', tabindex: '0', 'aria-label': `${name}, spreadsheet` }, table);
 
+  const plot = h('div'), side = h('figure', { cls: 'chartbox', hidden: true }, h('div', { cls: 'row' }, button('Bars', () => { book.chart.type = 'bar'; draw(); onChange(); }), button('Line', () => { book.chart.type = 'line'; draw(); onChange(); }), button('', () => { book.chart = null; draw(); onChange(); }, { ic: 'close', title: 'Remove the chart' })), plot);
   // A number that does not fit makes its column wider, so it is never cut off
   function widen(c, t) { const col = cols.children[c + 1], w = t.length * 8 + 22; if (w > parseFloat(col.style.width)) { table.style.width = parseFloat(table.style.width) + w - parseFloat(col.style.width) + 'px'; col.style.width = w + 'px'; } }
   function draw() {
-    for (let r = 0; r < ROWS; r++) { tbody.rows[r].hidden = book.hidden.has(r); for (let c = 0; c < COLS; c++) { const td = tds[r][c], t = book.show(c, r), v = book.value(c, r), st = book.style[key(c, r)]; if (td._t !== t) { td._t = t; if (typeof v === 'number') widen(c, t); [...td.childNodes].forEach(n => n.nodeType === 3 && n.remove()); td.prepend(t); } const cls = (typeof v === 'number' ? 'n' : v?.code ? 'e' : '') + (st?.b ? ' b' : '') + (r === 0 && t ? ' h' : ''); if (td._c !== cls) { td.classList.remove('n', 'e', 'b', 'h'); cls.split(' ').filter(Boolean).forEach(x => td.classList.add(x)); td._c = cls; } } }
+    for (let r = 0; r < ROWS; r++) { tbody.rows[r].hidden = book.hidden.has(r); for (let c = 0; c < COLS; c++) { const td = tds[r][c], t = book.show(c, r), v = book.value(c, r), st = book.style[key(c, r)]; if (td._t !== t) { td._t = t; if (typeof v === 'number') widen(c, t); [...td.childNodes].forEach(n => n.nodeType === 3 && n.remove()); td.prepend(t); } const cls = (typeof v === 'number' ? 'n' : v?.code ? 'e' : '') + (st?.b ? ' b' : '') + (r === 0 && t ? ' h' : '') + (book.rules[c] ? ' ' + book.tint(c, r) : ''); if (td._c !== cls) { td.classList.remove('n', 'e', 'b', 'h', 'mark', 's0', 's1', 's2', 's3', 's4'); cls.split(' ').filter(Boolean).forEach(x => td.classList.add(x)); td._c = cls; } } }
     tbody.querySelectorAll('.fbtn').forEach(x => x.remove());
     if (filterOn) for (let c = 0; c < book.cols; c++) if (book.raw(c, 0) !== '') tds[0][c].append(button('▾', e => { e.stopPropagation(); menu(c); }, { cls: 'fbtn' + (book.filters[c]?.length ? ' on' : ''), title: `Filter ${book.show(c, 0)}`, 'aria-label': `Filter ${book.show(c, 0)}`, tabindex: '-1' }));
+    if (book.chart) { const d = read(book, book.chart); side.hidden = !d; if (d) swap(plot, chart(d, book.chart.type)); } else side.hidden = true;
     paint();
   }
   function paint() {
@@ -89,6 +100,31 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast, clea
     const box = h('div', { cls: 'fmenu', role: 'dialog', 'aria-label': 'Replace', onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') done(); if (e.key === 'Enter') { e.preventDefault(); go(); } }, onpointerdown: e => e.stopPropagation() }, h('b', {}, `Replace in ${book.show(c, 0) || 'column ' + colName(c)}`), h('label', { cls: 'up' }, 'Find', find), h('label', { cls: 'up' }, 'Write instead', to), h('div', { cls: 'row' }, button('Replace all', go, { cls: 'main' }), button('Cancel', done)));
     box.style.left = Math.max(pane.scrollLeft + 50, Math.min(tds[0][c].offsetLeft, pane.scrollLeft + pane.clientWidth - 236)) + 'px'; box.style.top = pane.scrollTop + 32 + 'px'; pane.append(box); find.focus();
   }
+  // A small form under a column: labels with inputs, and one button that does the work
+  function form(title, fields, label, go) {
+    stop(true); pane.querySelector('.fmenu')?.remove(); const done = () => { box.remove(); pane.focus({ preventScroll: true }); }, run = () => { if (go(Object.fromEntries(fields.map(([k,, el]) => [k, el.value]))) !== false) done(); };
+    const box = h('div', { cls: 'fmenu', role: 'dialog', 'aria-label': title, onkeydown: e => { e.stopPropagation(); if (e.key === 'Escape') done(); if (e.key === 'Enter') { e.preventDefault(); run(); } }, onpointerdown: e => e.stopPropagation() }, h('b', {}, title), fields.map(([, l, el]) => h('label', { cls: 'up' }, l, el)), h('div', { cls: 'row' }, button(label, run, { cls: 'main' }), button('Cancel', done)));
+    box.style.left = Math.max(pane.scrollLeft + 50, Math.min(tds[0][a.c].offsetLeft, pane.scrollLeft + pane.clientWidth - 236)) + 'px'; box.style.top = pane.scrollTop + 32 + 'px'; pane.append(box); fields[0][2].focus(); return box;
+  }
+  const options = (list, on) => h('select', {}, list.map(([v, l]) => h('option', { value: String(v), selected: v === on }, l)));
+  function pivot() {
+    const heads = Array.from({ length: book.cols }, (_, c) => [c, book.show(c, 0)]).filter(x => x[1]); if (heads.length < 2 || book.rows < 3) return toast('A pivot table needs a list with headings in row 1.');
+    const numbers = heads.filter(([c]) => typeof book.value(c, 1) === 'number' && !/\bid\b|^(order|sale|item|expense|invoice)$/i.test(book.show(c, 0))), words = heads.filter(([c]) => typeof book.value(c, 1) !== 'number'), first = words.some(x => x[0] === a.c) ? a.c : (words[0] ?? heads[0])[0];
+    form('Make a pivot table', [['side', 'One row for each', options(heads, first)], ['top', 'One column for each', options([['', '(nothing)'], ...heads], '')], ['how', 'Work out the', options([['Sum', 'Sum'], ['Count', 'Count'], ['Average', 'Average']], 'Sum')], ['what', 'Of', options(heads, (numbers.at(-1) ?? heads.at(-1))[0])]], 'Make it', f => {
+      const size = c => new Set(Array.from({ length: book.rows - 1 }, (_, i) => book.show(c, i + 1))).size; if (f.top !== '' && size(+f.top) > 20) { toast('That column has too many different values to go across the top. Choose one with fewer.'); return false; }
+      const p = book.pivot({ side: +f.side, top: f.top === '' ? null : +f.top, what: +f.what, how: f.how }); onFormula(); addSheet(p); if (book.hidden.size) toast('The pivot table uses only the rows you can see.');
+    });
+  }
+  function addChart() {
+    stop(true); const s = area(), one = s.c1 === s.c2 && s.r1 === s.r2, spot = one ? { c1: 0, r1: 0, c2: book.cols - 1, r2: book.rows - 1 } : s; let d = read(book, spot);
+    if (!d || d.labels.length > 120 || d.series.length > 3) return toast('First select the names and up to three columns of numbers. A long list is easier to see in a pivot table.');
+    book.chart = { ...spot, type: d.labels.length > 25 || /^\d{4}-\d\d/.test(d.labels[0]) ? 'line' : 'bar' }; draw(); onChange(); onFormula();
+  }
+  function colours() {
+    const c = a.c, now = book.rules[c] ?? {}, v = h('input', { autocomplete: 'off', value: now.v ?? '' }), op = options([['more', 'Is more than'], ['less', 'Is less than'], ['text', 'Contains'], ['twice', 'Appears more than once'], ['scale', 'Darker for larger numbers'], ['', 'No colour']], now.op ?? 'more');
+    const box = form(`Colour ${book.show(c, 0) || 'column ' + colName(c)}`, [['op', 'Colour a cell when it', op], ['v', 'Value', v]], 'Colour', f => { const needs = ['more', 'less', 'text'].includes(f.op); if (needs && f.v.trim() === '' || ['more', 'less'].includes(f.op) && Number.isNaN(+f.v)) { toast(f.op === 'text' ? 'Write the text to look for.' : 'Write a number to compare with.'); v.focus(); return false; } change(() => { if (f.op) book.rules[c] = { op: f.op, v: f.v.trim() }; else delete book.rules[c]; }); onFormula(); });
+    const show = () => { v.parentElement.hidden = !['more', 'less', 'text'].includes(op.value); }; op.onchange = show; show(); return box;
+  }
   const dedupe = () => { stop(true); if (book.raw(a.c, 1) === '') return toast('First click a cell in the column where you want to look for repeats.'); let n = 0; change(() => { n = book.dedupe(a.c); }); if (!n) { book.undo(); draw(); onChange(); } toast(n ? `${n} repeated row${n === 1 ? '' : 's'} removed. Undo brings them back.` : `No repeats in ${book.show(a.c, 0) || 'this column'}. Spaces can make two values look the same when they are not.`); };
 
   const at = e => { const td = e.target.closest?.('td'); return td?._at && { c: td._at[0], r: td._at[1] }; };
@@ -101,7 +137,8 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast, clea
   });
   table.addEventListener('pointerover', e => { const p = drag && at(e); if (!p) return; if (drag.fill) { const s = drag.fill, down = p.r - s.r2 >= p.c - s.c2; a = { c: s.c1, r: s.r1 }; f = down ? { c: s.c2, r: Math.max(s.r2, p.r) } : { c: Math.max(s.c2, p.c), r: s.r2 }; drag.down = down; paint(); } else if (drag.from) point(drag.from, p); else { f = p; paint(); } });
   function up() { const d = drag; drag = null; if (!d?.fill) return; const s = area(), g = d.fill; if (s.r2 === g.r2 && s.c2 === g.c2) return; change(() => { const n = g.r2 - g.r1 + 1, m = g.c2 - g.c1 + 1; for (let r = s.r1; r <= s.r2; r++) for (let c = s.c1; c <= s.c2; c++) if (r > g.r2 || c > g.c2) { const sr = g.r1 + (r - g.r1) % n, sc = g.c1 + (c - g.c1) % m; book.put(c, r, shift(book.raw(sc, sr), c - sc, r - sr)); const st = book.style[key(sc, sr)]; if (st) book.style[key(c, r)] = st; } }); if (String(book.raw(g.c1, g.r1))[0] === '=') onFormula(); }
-  table.addEventListener('dblclick', e => { if (e.target === grip) { const s = area(), n = s.c1 > 0 ? s.c1 - 1 : s.c2 + 1; let r = s.r2; while (r + 1 < ROWS && book.raw(n, r + 1) !== '') r++; if (r > s.r2) { f = { c: s.c2, r }; a = { c: s.c1, r: s.r1 }; fill(true); } } else if (at(e) && e.target !== cell && !editing) edit(); });
+  table.addEventListener('dblclick', e => { if (e.target === grip) { const s = area(), n = s.c1 > 0 ? s.c1 - 1 : s.c2 + 1; let r = s.r2, from = n; while (from > 0 && from < s.c1 && book.raw(from, 0) !== '' && book.raw(from - 1, 0) !== '') from--; // look at the whole table beside it, so one empty cell does not stop the fill
+    const used = y => { for (let c = from; c <= n; c++) if (book.raw(c, y) !== '') return true; return false; }; while (r + 1 < ROWS && used(r + 1)) r++; if (r > s.r2) { f = { c: s.c2, r }; a = { c: s.c1, r: s.r1 }; fill(true); } } else if (at(e) && e.target !== cell && !editing) edit(); });
   addEventListener('pointercancel', () => { drag = null; });
 
   pane.addEventListener('keydown', e => {
@@ -127,10 +164,11 @@ export function sheetApp({ book, name, onChange, onFormula, restore, toast, clea
     t('', () => { stop(true); book.undo() && (draw(), onChange()); }, 'undo', 'Undo (Ctrl+Z)'), t('', () => { stop(true); book.redo() && (draw(), onChange()); }, 'redo', 'Redo (Ctrl+Y)'), h('span', { cls: 'sep' }),
     t('B', () => { stop(true); style({ b: true }); }, null, 'Bold (Ctrl+B)', 'bold'), t('RM', () => { stop(true); style({ f: 'rm' }); }, null, 'Show as money'), t('%', () => { stop(true); style({ f: 'pct' }); }, null, 'Show as a percentage'), h('span', { cls: 'sep' }),
     t('Σ Sum', autosum, null, 'Add up the numbers above (Alt+=)'), t('A to Z', () => sort(true), 'up', 'Sort this column, smallest first'), t('Z to A', () => sort(false), 'down', 'Sort this column, largest first'), t('Filter', toggleFilter, 'filter', 'Show only some rows (Ctrl+Shift+L)'), h('span', { cls: 'sep' }),
+    tools && t('Pivot', pivot, 'table', 'Group the rows and add them up'), tools && t('Chart', addChart, 'chart', 'Draw the selected names and numbers'), tools && t('Colour', colours, 'drop', 'Colour cells that match a rule'), tools && h('span', { cls: 'sep' }),
     clean && t('Replace', replacer, null, 'Change text in the selected column'), clean && t('Remove repeats', dedupe, null, 'Keep only the first of each value in the selected column'), clean && h('span', { cls: 'sep' }),
-    restore && t('Restore', restore, 'reset', 'Go back to the original file'), t('Download', csv, 'out', 'Save as a CSV file that opens in Excel')),
-    h('div', { cls: 'fbar' }, nameBox, h('i', {}, 'fx'), bar), pane, stat);
+    restore && t(tools ? '' : 'Restore', restore, 'reset', 'Go back to the original file'), t(tools ? '' : 'Download', csv, 'out', 'Save as a CSV file that opens in Excel')),
+    h('div', { cls: 'fbar' }, nameBox, h('i', {}, 'fx'), bar), h('div', { cls: 'work' }, pane, side), stat);
   draw();
-  return { el, focus: () => { if (matchMedia('(pointer: fine)').matches) pane.focus({ preventScroll: true }); }, stop: () => stop(true), commit: () => stop(true), book };
+  return { el, focus: () => { if (matchMedia('(pointer: fine)').matches) pane.focus({ preventScroll: true }); }, stop: () => stop(true), draw, pointTo: other => { if (!canPoint()) return false; const el = field(), i = el.selectionStart, v = cell.value.slice(0, i) + other + '!' + cell.value.slice(i); cell.value = bar.value = v; el.focus({ preventScroll: true }); el.setSelectionRange(i + other.length + 1, i + other.length + 1); help(); return true; } };
 }
 export const ERRORS = { '#NAME?': '#NAME? means a word was not recognised. Check the spelling of the function, and put text inside "quotes".', '#VALUE!': '#VALUE! means the formula got text where it needed a number, or ranges of different sizes.', '#DIV/0!': '#DIV/0! means it tried to divide by zero or by an empty cell.', '#REF!': '#REF! means it points at a cell that does not exist.', '#N/A': '#N/A means it could not find what you asked for.', '#CIRC!': 'This formula includes its own cell, so it can never finish.', '#ERROR!': 'The formula is not complete. Check the brackets and commas.', '#NUM!': 'The number is too large to work out.' };

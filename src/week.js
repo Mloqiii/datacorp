@@ -235,7 +235,7 @@ export const WEEK = {
     sql: "SELECT SUM(total) AS sales\nFROM orders\nWHERE order_date < '2027-01-01'\n  AND status <> 'Cancelled';",
   },
   report: {
-    day: 4, title: 'The December report', from: 'hannah', priority: 'High', due: 960, files: ['december_orders.xlsx', 'december_items.xlsx'],
+    day: 4, project: true, title: 'The December report', from: 'hannah', priority: 'High', due: 960, files: ['december_orders.xlsx', 'december_items.xlsx'],
     body: ['This is the last job of the week, and it brings everything together. The directors read this page, so every number must be right.', 'I need December\'s total sales, the number of orders, the percentage of all December orders that were cancelled, our best state by sales, and our best-selling product by units. Leave out cancelled orders everywhere except in the percentage.', 'Then tell them one thing we should do next. Choose the one that this week\'s work supports. You found some of these answers already, so look back at your emails.'],
     fields: [{ key: 'sales', label: 'Total sales (RM)', type: 'number' }, { key: 'orders', label: 'Number of orders', type: 'number' }, { key: 'cancelled', label: 'Cancelled orders (%)', type: 'number' }, { key: 'state', label: 'Best state by sales', type: 'state' }, choice('product', 'Best-selling product', PRODUCTS), choice('next', 'What we should do next', NEXT)],
     want: { sales: all, orders: good.length, cancelled: cents(lost), state: states[0][0], product: units[0][0], next: NEXT[0] }, loose: { cancelled: 0.06 },

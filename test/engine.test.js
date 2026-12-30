@@ -24,3 +24,13 @@ test('dates in three forms, and cleaning tools', () => {
   assert.equal(n, 2); assert.deepEqual([1, 2, 3].map(r => s.value(0, r)), [1, 3, null]); assert.equal(s.value(2, 2), 'b@x'); assert.equal(s.value(5, 4), 'note'); s.undo(); assert.equal(s.value(0, 4), 4);
   s.change(() => { n = s.replace(1, 'A@', 'z.'); }); assert.equal(n, 3); assert.equal(s.value(1, 1), 'z.x');
 });
+test('a file with several sheets, a pivot table and colour rules', () => {
+  const b = new Sheet({ name: 'Staff', cells: fromRows([['ID', 'Team'], [1, 'A'], [2, 'B']]), tabs: [{ name: 'Hours', cells: fromRows([['ID', 'Kind', 'Hours'], [1, 'x', 4], [1, 'y', 5], [2, 'x', 3]]) }] });
+  b.change(() => { b.put(2, 1, '=SUMIF(Hours!A:A,A2,Hours!C:C)'); b.fill({ c1: 2, c2: 2, r1: 1, r2: 2 }); b.put(3, 0, "='Hours'!C2+Hours!$C$3"); b.put(3, 1, '=Nope!A1'); b.put(3, 2, '=VLOOKUP(2,Hours!A:C,3,FALSE)'); });
+  assert.deepEqual([b.value(2, 1), b.value(2, 2), b.value(3, 0), b.show(3, 1), b.value(3, 2)], [9, 3, 9, '#REF!', 3]);
+  const h = b.other('hours'); h.change(() => h.put(2, 1, 40)); assert.equal(b.value(2, 1), 45, 'the other sheet is read again');
+  h.filters = { 1: ['y'] }; h.fresh(); assert.deepEqual(h.pivot({ side: 0, top: null, what: 2, how: 'Sum' }).csv().split('\r\n'), ['ID,Sum of Hours', '1,40', '2,3', 'Total,43']); h.filters = {}; h.fresh();
+  const p = h.pivot({ side: 0, top: 1, what: 2, how: 'Average' }); assert.equal(p.name, 'PivotB'); assert.equal(p.csv().split('\r\n')[1], '1,40,5,22.5');
+  h.change(() => { h.rules[2] = { op: 'more', v: '4' }; h.rules[0] = { op: 'twice' }; }); assert.deepEqual([h.tint(2, 0), h.tint(2, 1), h.tint(2, 3), h.tint(0, 1), h.tint(0, 3)], ['', 'mark', '', 'mark', '']); h.undo(); assert.equal(h.tint(2, 1), '');
+  const again = new Sheet(JSON.parse(JSON.stringify(b.save()))); assert.equal(again.value(2, 1), 45); assert.deepEqual(again.group().map(s => s.name), ['Staff', 'Hours', 'Pivot', 'PivotB']);
+});
