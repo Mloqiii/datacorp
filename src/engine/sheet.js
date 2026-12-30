@@ -1,5 +1,5 @@
 // One worksheet: what was typed in each cell, what it works out to, and undo. The first sheet of a file holds the others in `tabs`.
-import { CellError, colName, evaluate, key, parse, parseKey, shift } from './formula.js';
+import { Arr, CellError, colName, evaluate, isDate, isoDate, key, parse, parseKey, shift } from './formula.js';
 
 export const fromRows = rows => Object.fromEntries(rows.flatMap((row, r) => row.map((v, c) => [key(c, r), v]).filter(([, v]) => v !== null && v !== '')));
 
@@ -8,23 +8,34 @@ export class Sheet {
   group() { return [this.main, ...this.main.tabs ?? []]; }
   other(name) { return this.group().find(s => s.name.toLowerCase() === name.toLowerCase()); }
   fresh() {
-    this.memo = new Map(); this.busy = new Set(); this.rows = 0; this.cols = 0;
-    for (const k in this.cells) { const [c, r] = parseKey(k); this.rows = Math.max(this.rows, r + 1); this.cols = Math.max(this.cols, c + 1); }
+    this.busy = new Set(); this.used = [0, 0]; this.spillers = [];
+    for (const k in this.cells) { const [c, r] = parseKey(k), v = this.cells[k]; this.used = [Math.max(this.used[0], r + 1), Math.max(this.used[1], c + 1)]; if (typeof v === 'string' && v[0] === '=' && /\b(UNIQUE|SORT|FILTER)\(/i.test(v)) this.spillers.push([c, r, k]); }
+    this.clear();
     this.hidden = new Set(); for (const [c, skip] of Object.entries(this.filters)) if (skip.length) for (let r = 1; r < this.rows; r++) if (skip.includes(this.show(+c, r))) this.hidden.add(r);
-    this.group().forEach(x => x.memo?.clear()); // SUBTOTAL depends on which rows are hidden, and other sheets may read this one
+    this.group().forEach(x => x.memo && x.clear()); // SUBTOTAL depends on which rows are hidden, and other sheets may read this one
   }
-  raw(c, r) { return this.cells[key(c, r)] ?? ''; }
+  clear() { this.memo = new Map(); this.spill = new Map(); this.dated = new Set(); this.size = [...this.used]; this.spread = false; }
+  // UNIQUE, SORT and FILTER write into the cells below and beside them, so those must be worked out before anything reads an empty cell
+  settle() { if (this.spread || !this.spillers.length || this.busy.size) return; this.spread = true; for (const [c, r] of this.spillers) this.value(c, r); }
+  get rows() { this.settle(); return this.size[0]; }
+  get cols() { this.settle(); return this.size[1]; }
+  empty(c, r) { for (const [x, y, k] of this.spillers) if (x <= c && y <= r && !this.memo.has(k) && !this.busy.has(k)) this.value(x, y); return this.spill.get(key(c, r)) ?? null; }
+  place(c, r, a) {
+    const spots = a.v.map((v, i) => [key(c + i % a.w, r + (i / a.w | 0)), v ?? 0]); if (!spots.length) return new CellError('#CALC!'); if (spots.slice(1).some(([k]) => this.cells[k] !== undefined || this.spill.has(k))) return new CellError('#SPILL!');
+    spots.slice(1).forEach(([k, v]) => this.spill.set(k, v)); this.size = [Math.max(this.size[0], r + a.h), Math.max(this.size[1], c + a.w)]; return spots[0][1];
+  }
+  raw(c, r) { return this.cells[key(c, r)] ?? (this.spillers.length ? this.value(c, r) ?? '' : ''); }
   value(c, r) {
-    const k = key(c, r), raw = this.cells[k]; if (raw === undefined) return null;
+    this.settle(); const k = key(c, r), raw = this.cells[k]; if (raw === undefined) return this.spillers.length ? this.empty(c, r) : null;
     if (typeof raw !== 'string' || raw[0] !== '=' || raw.length === 1) return raw;
     if (this.memo.has(k)) return this.memo.get(k);
     if (this.busy.has(k)) return new CellError('#CIRC!');
-    this.busy.add(k); let v; try { v = evaluate(parse(raw.slice(1)), this); if (v === null) v = 0; } catch (e) { if (!(e instanceof CellError)) throw e; v = e; }
+    this.busy.add(k); let v; try { const tree = parse(raw.slice(1)); v = evaluate(tree, this); if (v instanceof Arr) v = this.place(c, r, v); else if (typeof v === 'number' && isDate(tree, this)) this.dated.add(k); if (v === null) v = 0; } catch (e) { if (!(e instanceof CellError)) throw e; v = e; }
     this.busy.delete(k); this.memo.set(k, v); return v;
   }
   show(c, r) {
     const v = this.value(c, r); if (v === null) return ''; if (v instanceof CellError) return v.code; if (typeof v === 'boolean') return v ? 'TRUE' : 'FALSE'; if (typeof v !== 'number') return v;
-    const f = this.style[key(c, r)]?.f; if (f === 'rm') return (v < 0 ? '-' : '') + 'RM ' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); if (f === 'pct') return Math.round(v * 1000) / 10 + '%'; if (f === '2') return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const f = this.style[key(c, r)]?.f ?? (this.dated.has(key(c, r)) ? 'date' : ''); if (f === 'date') return isoDate(v); if (f === 'rm') return (v < 0 ? '-' : '') + 'RM ' + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); if (f === 'pct') return Math.round(v * 1000) / 10 + '%'; if (f === '2') return v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     return String(Math.round(v * 1e6) / 1e6);
   }
   // Everything that changes the sheet goes through here, so undo always works
@@ -54,7 +65,7 @@ export class Sheet {
     for (let i = 0; i < end - 1; i++) for (let c = first; c <= width; c++) { const to = key(c, i + 1), from = keep[i] === undefined ? null : key(c, keep[i]), v = from && cells[from]; if (v === null || v === undefined) delete this.cells[to]; else this.cells[to] = typeof v === 'string' && v[0] === '=' ? moveRow(v, keep[i], i + 1) : v; if (from && style[from]) this.style[to] = style[from]; else delete this.style[to]; }
     return end - 1 - keep.length;
   }
-  replace(col, find, to) { let n = 0; const re = RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); for (let r = 1; r < this.rows; r++) { const v = this.raw(col, r); if (this.hidden.has(r) || typeof v !== 'string' || v[0] === '=') continue; const x = v.replace(re, () => to); if (x !== v) { this.put(col, r, x); n++; } } return n; }
+  replace(col, find, to) { let n = 0; const re = RegExp(find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'); for (let r = 1; r < this.rows; r++) { const v = this.cells[key(col, r)]; if (this.hidden.has(r) || typeof v !== 'string' || v[0] === '=') continue; const x = v.replace(re, () => to); if (x !== v) { this.put(col, r, x); n++; } } return n; }
   // Groups the rows you can see, as a pivot table does. `side`, `top` and `what` are columns, `top` may be null
   pivot({ side, top, what, how }) {
     let end = 1; while (end < this.rows && this.show(side, end) !== '') end++;

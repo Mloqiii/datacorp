@@ -5,7 +5,7 @@ An office game that teaches Excel and SQL. You are a new intern. Your manager em
 You start on Monday, 4 January 2027 and work until April:
 
 - 83 tasks for sales, stock, customers, deliveries, payroll, budgets, adverts and invoices
-- A working spreadsheet with 39 functions, several sheets in a file, filters, cleaning tools, pivot tables, charts and colour rules
+- A working spreadsheet with 65 functions, the main Excel shortcuts, several sheets in a file, filters, cleaning tools, pivot tables, charts and colour rules
 - A real SQL database, from a first SELECT to window functions and an index that makes a slow query fast
 - A clue for each typical mistake, and three hints from Arif, a senior colleague
 - A chat where Arif explains formulas, queries and error messages in English or Malay. His answers are written in advance and chosen by rules, so nothing you type leaves your computer
